@@ -1,4 +1,5 @@
 import UZIP from 'uzip'
+import { applyClassicTheme } from './classicui'
 import { hasTouch } from './context'
 import { lsDir, sync, traverseSync, USR_MOUNT_POINT } from './fs'
 import { getLocale } from './locale'
@@ -10,6 +11,7 @@ export function reload() {
     globalThis.fcitx.runtime,
     hasTouch,
   ])
+  applyClassicTheme()
 }
 
 const textDecoder = new TextDecoder()

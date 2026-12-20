@@ -131,6 +131,11 @@ export interface FCITX {
   // On touch devices the virtual keyboard is used, so no candidate window.
   hasCandidateWindow: () => boolean
   lsDir: (path: string) => string[]
+  // Fcitx5 classic UI themes (theme.conf format) in ~/.local/share/fcitx5/themes or /usr/share/fcitx5/themes.
+  getClassicThemes: () => { name: string, displayName: string }[]
+  // Theme=<name> of ~/.config/fcitx5/conf/classicui.conf; empty for the built-in look.
+  getClassicThemeName: () => string
+  setClassicThemeName: (name: string) => void
   Module: EM_MODULE
   UZIP: typeof UZIP
 }

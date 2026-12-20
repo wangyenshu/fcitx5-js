@@ -2,6 +2,7 @@ import type { StatusArea } from './Fcitx5'
 import { initPanel } from 'fcitx5-webview'
 import UZIP from 'uzip'
 import { activateMenuAction } from './action'
+import { applyClassicTheme, getClassicThemeName, getClassicThemes, setClassicThemeName } from './classicui'
 import { cli } from './cli'
 import { commit, deleteSurroundingText, placePanel, setPreedit } from './client'
 import { getAddons, getConfig, setConfig } from './config'
@@ -71,6 +72,7 @@ globalThis.fcitx = Object.assign((...args: any[]) => {
       (document.querySelector('.fcitx-hoverables') as HTMLElement).style.scrollbarWidth = 'none'
     }
     window.fcitx.hidePanel()
+    applyClassicTheme()
   },
   placePanel,
   invoke: (name: string, args: string) => fcitx[name](...JSON.parse(args)),
@@ -207,6 +209,9 @@ globalThis.fcitx = Object.assign((...args: any[]) => {
   distribution: 'fcitx5-js',
   getCustomPhrases,
   setCustomPhrases,
+  getClassicThemes,
+  getClassicThemeName,
+  setClassicThemeName,
   hasCandidateWindow: () => globalThis.fcitx.runtime === WEB && !hasTouch,
   // Private field that indicates whether spawn a worker in current environment.
   // On f5o main thread set true to enable worker. On worker thread this is always false.
