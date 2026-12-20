@@ -95,3 +95,77 @@ test('Invalid theme names are rejected', async ({ page }) => {
     expect(error, JSON.stringify(name)).toContain('Invalid theme name')
   }
 })
+
+// Install a zip, as the site's Upload skin button does; returns the result or the error.
+function upload(page: Page, files: Record<string, string>) {
+  return page.evaluate(({ files, png }) => {
+    const encoder = new TextEncoder()
+    const manifest = Object.fromEntries(Object.entries(files).map(([path, content]) => [
+      path,
+      content === 'PNG'
+        ? Uint8Array.from(atob(png), c => c.charCodeAt(0))
+        : encoder.encode(content),
+    ]))
+    try {
+      return window.fcitx.installClassicTheme(window.fcitx.UZIP.encode(manifest))
+    }
+    catch (e) {
+      return String(e)
+    }
+  }, { files, png: PNG })
+}
+
+function exists(page: Page, path: string) {
+  return page.evaluate(path => window.fcitx.Module.FS.analyzePath(path).exists, path)
+}
+
+test('Upload a zip of theme folders', async ({ page }) => {
+  await init(page)
+  const result = await upload(page, {
+    'aola/theme.conf': '[Metadata]\nName=Aola\n[InputPanel/Background]\nImage=panel.png\n',
+    'aola/panel.png': 'PNG',
+    'aola/.DS_Store': 'junk',
+    '__MACOSX/aola/._theme.conf': 'junk',
+  })
+  expect(result).toEqual(['aola'])
+  expect(await page.evaluate(() => window.fcitx.getClassicThemeName())).toBe('aola')
+  await expect(page.locator('.fcitx-decoration')).toHaveCSS('border-image-source', /^url\("blob:/)
+  expect(await exists(page, `${THEMES}/aola/panel.png`)).toBe(true)
+  expect(await exists(page, `${THEMES}/aola/.DS_Store`)).toBe(false)
+  expect(await exists(page, `${THEMES}/__MACOSX`)).toBe(false)
+  expect((await getPicker(page)).option.EnumI18n[1]).toBe('Aola')
+})
+
+test('Upload a theme whose files are at the top of the zip', async ({ page }) => {
+  await init(page)
+  expect(await upload(page, {
+    'theme.conf': '[Metadata]\nName=My/Theme\n[InputPanel]\nNormalColor=#ff0000\n',
+  })).toEqual(['My-Theme'])
+  expect(await exists(page, `${THEMES}/My-Theme/theme.conf`)).toBe(true)
+  await expect(page.locator('#fcitx-theme')).toHaveClass(/fcitx-classicui/)
+})
+
+test('Uploading a theme again replaces it and stays in its folder', async ({ page }) => {
+  await init(page)
+  await upload(page, { 'x/theme.conf': '[InputPanel]\n', 'x/old.png': 'PNG' })
+  await upload(page, {
+    'x/theme.conf': '[InputPanel]\n',
+    'x/../../../.config/fcitx5/profile': 'overwritten',
+    '/etc/passwd': 'overwritten',
+  })
+  expect(await exists(page, `${THEMES}/x/old.png`)).toBe(false)
+  expect(await exists(page, `${THEMES}/x/theme.conf`)).toBe(true)
+  expect(await page.evaluate(() => {
+    const path = '/home/web_user/.config/fcitx5/profile'
+    return window.fcitx.Module.FS.analyzePath(path).exists && window.fcitx.Module.FS.readFile(path, { encoding: 'utf8' })
+  })).not.toBe('overwritten')
+  expect(await exists(page, '/etc/passwd') && await page.evaluate(() => window.fcitx.Module.FS.readFile('/etc/passwd', { encoding: 'utf8' }))).not.toBe('overwritten')
+})
+
+test('A zip without a theme, or not a zip, installs nothing', async ({ page }) => {
+  await init(page)
+  expect(await upload(page, { 'readme.txt': 'hello' })).toEqual([])
+  expect(await page.evaluate(() => window.fcitx.installClassicTheme(new TextEncoder().encode('not a zip at all, just some text').buffer))).toEqual([])
+  expect(await page.evaluate(() => window.fcitx.installClassicTheme(new ArrayBuffer(0)))).toEqual([])
+  expect(await page.evaluate(() => window.fcitx.getClassicThemeName())).toBe('')
+})

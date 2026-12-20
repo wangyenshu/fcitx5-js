@@ -136,6 +136,8 @@ export interface FCITX {
   // Theme=<name> of ~/.config/fcitx5/conf/classicui.conf; empty for the built-in look.
   getClassicThemeName: () => string
   setClassicThemeName: (name: string) => void
+  // Install the themes in a zip (theme folders, or one theme's files) and select the first; returns their names, [] if none.
+  installClassicTheme: (buffer: ArrayBuffer) => string[]
   Module: EM_MODULE
   UZIP: typeof UZIP
 }

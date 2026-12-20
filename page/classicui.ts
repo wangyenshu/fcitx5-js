@@ -3,7 +3,8 @@
 // ~/.local/share/fcitx5/themes/ or /usr/share/fcitx5/themes/ (a plugin zip
 // containing share/fcitx5/themes/<name>/ installs there), and the selected
 // theme is Theme=<name> in ~/.config/fcitx5/conf/classicui.conf.
-import { lsDir, traverseSync } from './fs'
+import UZIP from 'uzip'
+import { lsDir, rmR, traverseSync } from './fs'
 import Module from './module'
 
 const HOME = '/home/web_user'
@@ -23,6 +24,11 @@ const NEWLINE = /\r?\n/
 const THEME_LINE = /^\s*Theme\s*=/
 // A theme name is a folder name: no path separators, no newlines, not hidden.
 const INVALID_NAME = /[/\\\r\n]|^\./
+const INVALID_CHARS = /[/\\\r\n]+/g
+const LEADING_DOTS = /^\.+/
+const FOLDER_THEME = /^[^/]+\/theme\.conf$/
+// macOS archive junk, hidden files, and paths that would leave the theme folder.
+const SKIPPED_PATH = /(?:^|\/)(?:__MACOSX|\.[^/]*)(?:\/|$)|^\//
 
 const decoder = new TextDecoder()
 let objectURLs: string[] = []
@@ -121,6 +127,85 @@ export function setClassicThemeName(name: string) {
   Module.FS.mkdirTree(CONF_DIR)
   Module.FS.writeFile(CONF, `${result.join('\n')}\n`)
   applyClassicTheme()
+}
+
+// Install the themes in a zip into ~/.local/share/fcitx5/themes/ and select
+// the first one. The zip holds theme folders (<name>/theme.conf and images),
+// or one theme's files at its top level, which is then named after its
+// [Metadata] Name. Returns the installed names, [] if there is no theme.conf.
+function installClassicThemes(manifest: UZIP.UZIPFiles) {
+  const paths = Object.keys(manifest).filter(path => !SKIPPED_PATH.test(path))
+  let themes: { name: string, prefix: string }[]
+  if (paths.includes('theme.conf')) {
+    const conf = decoder.decode(manifest['theme.conf'])
+    const name = (iniValue(conf, 'Metadata', 'Name') ?? '')
+      .replace(INVALID_CHARS, '-')
+      .replace(LEADING_DOTS, '')
+      .trim()
+    themes = [
+      { name: name || 'theme', prefix: '' },
+    ]
+  }
+  else {
+    themes = paths.filter(path => FOLDER_THEME.test(path)).map((path) => {
+      const name = path.slice(0, path.indexOf('/'))
+      return { name, prefix: `${name}/` }
+    }).filter(theme => isValidName(theme.name))
+  }
+  for (const { name, prefix } of themes) {
+    const dir = `${THEME_DIRS[0]}/${name}`
+    // Replace an earlier upload of the same theme rather than mixing files.
+    try {
+      rmR(dir)
+    }
+    catch {}
+    Module.FS.mkdirTree(dir)
+    for (const path of paths) {
+      const relative = path.slice(prefix.length)
+      if (!path.startsWith(prefix) || !relative) {
+        continue
+      }
+      if (relative.endsWith('/')) {
+        Module.FS.mkdirTree(`${dir}/${relative}`)
+      }
+      else {
+        const i = relative.lastIndexOf('/')
+        if (i > 0) {
+          Module.FS.mkdirTree(`${dir}/${relative.slice(0, i)}`)
+        }
+        Module.FS.writeFile(`${dir}/${relative}`, manifest[path])
+      }
+    }
+  }
+  if (themes.length) {
+    setClassicThemeName(themes[0]!.name)
+  }
+  return themes.map(theme => theme.name)
+}
+
+// UZIP.parse loops forever on data without a zip's end record (PK\5\6),
+// which ends a zip within its last 22 + 65535 (comment) bytes.
+function hasEndRecord(data: Uint8Array) {
+  for (let i = data.length - 22; i >= 0 && i >= data.length - 65557; i--) {
+    if (data[i] === 0x50 && data[i + 1] === 0x4B && data[i + 2] === 5 && data[i + 3] === 6) {
+      return true
+    }
+  }
+  return false
+}
+
+export function installClassicTheme(buffer: ArrayBuffer) {
+  if (!hasEndRecord(new Uint8Array(buffer))) {
+    return []
+  }
+  let manifest: UZIP.UZIPFiles
+  try {
+    manifest = UZIP.parse(buffer)
+  }
+  catch {
+    return []
+  }
+  return installClassicThemes(manifest)
 }
 
 // Send the selected theme's theme.conf and images to the candidate window.
