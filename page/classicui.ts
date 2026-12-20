@@ -21,6 +21,8 @@ const IMAGE_TYPES: Record<string, string> = {
 const OPTION = 'ClassicTheme'
 const NEWLINE = /\r?\n/
 const THEME_LINE = /^\s*Theme\s*=/
+// A theme name is a folder name: no path separators, no newlines, not hidden.
+const INVALID_NAME = /[/\\\r\n]|^\./
 
 const decoder = new TextDecoder()
 let objectURLs: string[] = []
@@ -54,8 +56,12 @@ function iniValue(text: string, section: string, key: string) {
   return undefined
 }
 
+function isValidName(name: string) {
+  return !!name && !INVALID_NAME.test(name)
+}
+
 function themeDir(name: string) {
-  if (!name || name.includes('/') || name.startsWith('.')) {
+  if (!isValidName(name)) {
     return undefined
   }
   // User themes shadow system themes, as in Fcitx5.
@@ -72,7 +78,7 @@ export function getClassicThemes() {
     catch {
       continue
     }
-    for (const name of names) {
+    for (const name of names.filter(isValidName)) {
       const conf = readText(`${dir}/${name}/theme.conf`)
       if (conf !== undefined && !themes.some(theme => theme.name === name)) {
         themes.push({ name, displayName: iniValue(conf, 'Metadata', 'Name') || name })
@@ -87,9 +93,33 @@ export function getClassicThemeName() {
 }
 
 export function setClassicThemeName(name: string) {
-  const lines = (readText(CONF) ?? '').split(NEWLINE).filter(line => line && !THEME_LINE.test(line))
+  if (name && !isValidName(name)) {
+    throw new Error(`Invalid theme name: ${JSON.stringify(name)}`)
+  }
+  // Replace the top-level Theme= line in place, keeping comments and other keys.
+  const entry = `Theme=${name}`
+  const lines = (readText(CONF) ?? '').split(NEWLINE)
+  if (lines.at(-1) === '') {
+    lines.pop()
+  }
+  let inSection = false
+  let replaced = false
+  const result = lines.flatMap((line) => {
+    inSection ||= line.trim().startsWith('[')
+    if (inSection || !THEME_LINE.test(line)) {
+      return [line]
+    }
+    if (replaced) {
+      return []
+    }
+    replaced = true
+    return [entry]
+  })
+  if (!replaced) {
+    result.unshift(entry)
+  }
   Module.FS.mkdirTree(CONF_DIR)
-  Module.FS.writeFile(CONF, [`Theme=${name}`, ...lines, ''].join('\n'))
+  Module.FS.writeFile(CONF, `${result.join('\n')}\n`)
   applyClassicTheme()
 }
 
@@ -120,8 +150,17 @@ export function applyClassicTheme() {
   oldURLs.forEach(url => URL.revokeObjectURL(url))
 }
 
+// Fcitx5's own translations (e.g. 经典用户界面), English when there is none.
+function translate(text: string) {
+  return globalThis.fcitx.translateDomain('fcitx5', text)
+}
+
 // Show a theme picker in the webpanel config (Theme Editor → Basic).
 export function addClassicThemeOption(config: any) {
+  // Only where a candidate window is shown: not on touch devices or in the Chrome extension.
+  if (!globalThis.fcitx.hasCandidateWindow()) {
+    return
+  }
   const basic = config?.Children?.find((child: any) => child.Option === 'Basic')
   if (!basic?.Children || !basic.Value) {
     return
@@ -139,7 +178,7 @@ export function addClassicThemeOption(config: any) {
   basic.Children.splice(index + 1, 0, {
     Children: null,
     DefaultValue: '',
-    Description: 'Classic UI theme',
+    Description: translate('Classic User Interface'),
     Enum: Object.fromEntries(names.map((name, i) => [
       String(i),
       name,
@@ -148,7 +187,7 @@ export function addClassicThemeOption(config: any) {
       String(i),
       name
         ? themes.find(theme => theme.name === name)?.displayName ?? name
-        : 'None',
+        : translate('None'),
     ])),
     Option: OPTION,
     Type: 'Enum',
